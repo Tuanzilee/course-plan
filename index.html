@@ -156,6 +156,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
   font-size:9.5px;background:rgba(0,0,0,.07);color:var(--ink)!important}
 @media (prefers-color-scheme:dark){ .tt-tag{background:rgba(255,255,255,.12)} }
 .tt-block.k-on{background:color-mix(in srgb,var(--cur) 15%,var(--panel));border-left-color:var(--cur)}
+.tt-block.k-plan{background:color-mix(in srgb,var(--accent) 13%,var(--panel));border-left-color:var(--accent)}
 .tt-block.k-add{background:color-mix(in srgb,var(--plan) 16%,var(--panel));border-left-color:var(--plan)}
 .tt-block.k-alt{background:color-mix(in srgb,var(--transfer) 15%,var(--panel));border-left-color:var(--transfer)}
 .tt-block.k-drop{background:color-mix(in srgb,var(--bad) 12%,var(--panel));border-left-color:var(--bad)}
@@ -234,7 +235,7 @@ table.mtx tr.now th.wk{box-shadow:inset 3px 0 0 var(--accent)}
 <script>
 const S = { req:null, cat:null, rec:null, scenario:'planA', incTentative:false, tab:'overview', edits:null };
 const STATUS_LABEL = { confirmed:'已選上', priority:'優先志願', tentative:'待確認',
-                       pending_add:'待加選', planA:'Plan A', planB:'Plan B' };
+                       pending_add:'待加選', planned:'已排入', planA:'Plan A', planB:'Plan B' };
 const LS = 'fju-course-plan-v1';
 
 /* ---------- 載入 ---------- */
@@ -280,9 +281,10 @@ function bucketOf(id){ return S.req.buckets.find(b=>b.id===id); }
 function isActive(entry){
   // dropIf：已選上但在某個情境會退掉的課（例：抵免核准就退數據分析）
   if(entry.dropIf && entry.dropIf===S.scenario) return false;
-  if(entry.status==='confirmed') return true;
+  if(entry.status==='confirmed' || entry.status==='planned') return true;
   if(['tentative','priority','pending_add'].includes(entry.status)) return S.incTentative;
-  return entry.status===S.scenario;
+  // 剩下的是情境專屬（planA／planB）；抵免定案後 scenario 為 null，這些一律不計
+  return !!S.scenario && entry.status===S.scenario;
 }
 function transferActive(item){
   if(item.status==='approved') return true;
@@ -515,6 +517,11 @@ function render(){
   document.querySelectorAll('[data-detail]').forEach(el=>{
     el.onclick = ()=>openCourseDetail(el.dataset.detail);
   });
+  const seg = document.getElementById('ttSeg');
+  if(seg) seg.onclick = e => {
+    const b = e.target.closest('button'); if(!b) return;
+    S.ttTerm = b.dataset.tt; render();
+  };
   renderNotice();
 }
 
@@ -826,33 +833,53 @@ function parseSlot(slot){
   return {day, from:Math.min(a,b), to:Math.max(a,b)};
 }
 
+function ttTerm(){
+  // 預設顯示目前學期；沒有就顯示第一個有排課的未來學期
+  if(S.ttTerm) return S.ttTerm;
+  const cur = S.rec.terms.find(t=>t.state==='current' && (t.courses||[]).length);
+  const nxt = S.rec.terms.find(t=>(t.courses||[]).length);
+  return (S.ttTerm = (cur||nxt||S.rec.terms[0]).id);
+}
 function timetableBlocks(){
-  const term = S.rec.terms.find(t=>t.id===S.syl.meta.term);
-  if(!term) return {blocks:[], noSlot:[]};
+  const term = S.rec.terms.find(t=>t.id===ttTerm());
+  if(!term) return {blocks:[], noSlot:[], term:null};
   const cmap = byCode();
   const blocks=[], noSlot=[];
   (term.courses||[]).forEach(e=>{
     const c = cmap[e.code] || {};
-    const p = parseSlot(e.slot);
-    if(p) blocks.push({...p, entry:e, course:c});
+    // slots 支援一門課多個時段；slot 是單一時段的舊寫法
+    const raw = e.slots && e.slots.length ? e.slots : [e.slot];
+    const ps = raw.map(parseSlot).filter(Boolean);
+    if(ps.length) ps.forEach((p,i)=>blocks.push({...p, entry:e, course:c, part:i, parts:ps.length}));
     else noSlot.push({entry:e, course:c});
   });
-  return {blocks, noSlot};
+  return {blocks, noSlot, term};
 }
 
+const BLOCK_KIND = {
+  on:  {label:'已選上',   color:'var(--cur)'},
+  plan:{label:'已排入規劃', color:'var(--accent)'},
+  add: {label:'待加選',   color:'var(--plan)'},
+  alt: {label:'尚未確定',  color:'var(--transfer)'},
+  drop:{label:'將退選',   color:'var(--bad)'},
+};
 function blockKind(e){
   if(e.dropIf) return 'drop';
   if(e.status==='confirmed') return 'on';
   if(e.status==='pending_add') return 'add';
+  if(e.status==='planned') return 'plan';
   return 'alt';                     // planA / planB / priority / tentative
 }
 
 function viewTimetable(st){
-  const {blocks, noSlot} = timetableBlocks();
+  const {blocks, noSlot, term} = timetableBlocks();
   const ids = S.req.periods.map(p=>p.id);
   const WD = ['一','二','三','四','五'];
+  const picker = `<div class="seg" id="ttSeg" style="margin-bottom:12px">${
+    S.rec.terms.filter(t=>(t.courses||[]).length).map(t=>
+      `<button data-tt="${t.id}" aria-pressed="${t.id===ttTerm()}">${esc(t.label)}</button>`).join('')}</div>`;
 
-  if(!blocks.length) return `<div class="card"><h2>課表</h2>
+  if(!blocks.length) return `<div class="card"><h2>課表</h2>${picker}
     <p class="hint">這學期的課還沒有上課時間資料。</p></div>`;
 
   // 只畫用得到的節次範圍，上下各留一節當緩衝
@@ -877,15 +904,27 @@ function viewTimetable(st){
     : e.status==='planA' ? '抵免過才修'
     : e.status==='planB' ? '抵免沒過才修'
     : e.status==='confirmed' ? ''
+    : (e.status==='planned' && planned) ? ''   // 整學期都在規劃中，不用每格重複標
     : (STATUS_LABEL[e.status] || e.status);
 
   // 目前實際選上的學分（含之後可能退掉的統計學與數據分析）
-  const credits = blocks.filter(b=>b.entry.status==='confirmed')
-    .reduce((a,b)=>a+(b.course.credits||0),0);
+  // 學分算整個學期，含還沒分發時段的課；預選未核定的分開算，才不會跟排課盤對不起來
+  const cmapT = byCode();
+  const cr = e => (cmapT[e.code]||{}).credits||0;
+  const all = (term&&term.courses)||[];
+  const credits = all.filter(e=>e.status==='confirmed'||e.status==='planned').reduce((a,e)=>a+cr(e),0);
+  const pending = all.filter(e=>['priority','tentative','pending_add'].includes(e.status))
+    .reduce((a,e)=>a+cr(e),0);
+  const noTime = all.filter(e=>!parseSlot(e.slot) && !(e.slots||[]).some(parseSlot))
+    .reduce((a,e)=>a+cr(e),0);
+  const planned = term && term.state==='planned';
 
   return `
   <div class="card">
-    <h2>115 學年度第 1 學期課表　已選上 ${credits} 學分</h2>
+    <h2>${esc(term?term.label:'')}課表　${planned?'規劃中':'已選上'} ${credits} 學分${
+      pending?`　＋預選待核定 ${pending} 學分`:''}${
+      noTime?`　（其中 ${noTime} 學分時段未定）`:''}</h2>
+    ${picker}
     <div class="tw">
       <div class="tt" style="--row:${ROW}px">
         <div class="tt-head">
@@ -905,7 +944,8 @@ function viewTimetable(st){
                 style="top:${(b.from-lo)*ROW}px;height:${(b.to-b.from+1)*ROW-4}px;
                        left:calc(${b.idx/b.of*100}% + 2px);width:calc(${100/b.of}% - 4px)"
                 title="點一下看課程詳情">
-                <b>${esc(b.entry.name||b.course.name||b.entry.code)}</b>
+                <b>${esc(b.entry.name||b.course.name||b.entry.code)}${
+                  b.parts>1?`<span class="tt-tag">${b.part+1}/${b.parts}</span>`:''}</b>
                 <span>${b.entry.teacher?esc(b.entry.teacher):''}${b.entry.room?'・'+esc(b.entry.room):''}</span>
                 ${t?`<span class="tt-tag">${t}</span>`:''}
               </div>`;
@@ -915,10 +955,8 @@ function viewTimetable(st){
       </div>
     </div>
     <div class="legend" style="margin-top:12px">
-      <span><i style="background:var(--cur)"></i>已選上</span>
-      <span><i style="background:var(--plan)"></i>待加選（實驗法、心測）</span>
-      <span><i style="background:var(--transfer)"></i>情境替代</span>
-      <span><i style="background:var(--bad)"></i>將退選</span>
+      ${[...new Set(laid.map(b=>blockKind(b.entry)))]
+        .map(k=>`<span><i style="background:${BLOCK_KIND[k].color}"></i>${BLOCK_KIND[k].label}</span>`).join('')}
     </div>
     <div class="hint">點任一堂課看完整資訊與逐週進度。同一格並排代表那個時段有兩個選項，只能擇一。</div>
   </div>
@@ -1305,7 +1343,9 @@ function viewPlan(st){
           <div style="display:flex;justify-content:space-between;gap:6px;align-items:flex-start">
             <b>${esc(nm)}</b>
             <button class="mini" data-del="${t.id}|${i}" title="移除">×</button></div>
-          <span class="m">${c.credits} 學分 ${tag} ${e.slot?'・'+esc(e.slot):''}</span></div>`;
+          <span class="m">${c.credits} 學分 ${tag} ${
+            (e.slots&&e.slots.length?e.slots:[e.slot]).filter(Boolean)
+              .map(x=>'・'+esc(x)).join('')}</span></div>`;
       }).join('')}
       <select data-add="${t.id}" style="width:100%;margin-top:6px">
         <option value="">＋ 加入課程…</option>
