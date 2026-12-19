@@ -96,6 +96,12 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 .pill.p{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn)}
 .pill.r{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}
 .hint{font-size:12.5px;color:var(--muted);margin-top:8px}
+.ge-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin:8px 0 4px}
+.ge-cell{border:1px solid var(--line);border-left:3px solid var(--bad);border-radius:7px;
+  padding:6px 9px;font-size:12px;line-height:1.35}
+.ge-cell.ok{border-left-color:var(--ok)}
+.ge-cell b{display:block;font-size:12.5px}
+.ge-cell span{color:var(--muted);font-size:11.5px}
 /* 錄音／產出／繳交三顆點 */
 .dots{display:inline-flex;gap:3px;margin-left:6px;vertical-align:1px}
 .dots i{width:6px;height:6px;border-radius:50%;display:block;
@@ -603,6 +609,7 @@ function viewOverview(st){
         <div class="brow"><span class="n">${b.name}</span>
           <span class="v">${s} / ${b.min}${e.over?`　（另有 ${e.over} 學分${SPILL[id]?'溢流至下一類':'超出，不計入畢業學分'}）`:''}</span></div>
         ${barHTML(e,b.min)}
+        ${id==='hol_ge'?geBreakdown():''}
         ${b.note?`<div class="note">${b.note}</div>`:''}
       </div>`;
     }).join('')}
@@ -619,6 +626,32 @@ function viewOverview(st){
         : '<div class="alert ok"><span class="tag">OK</span><div>目前沒有偵測到問題。</div></div>'}
     </div>
   </div>`;
+}
+
+// 通識的缺口是「領域別」的，只看一條 2/10 看不出要補哪一格
+function geBreakdown(){
+  const doms = S.req.geDomains||[];
+  if(!doms.length) return '';
+  const cm = byCode();
+  const got = Object.fromEntries(doms.map(g=>[g.id,{n:0,from:[]}]));
+  const add = (dom,cr,name)=>{ const g=got[dom]||got.ge_free; if(g){g.n+=cr; g.from.push(name);} };
+  S.rec.terms.forEach(t=>{
+    if(!['done','current'].includes(t.state)) return;
+    (t.courses||[]).forEach(e=>{
+      const c=cm[e.code]; if(!c||c.bucket!=='hol_ge') return;
+      add(c.geDomain||'ge_free', c.credits||0, e.name||c.name);
+    });
+  });
+  S.rec.transfer.items.forEach(i=>{
+    if(i.bucket!=='hol_ge'||!transferActive(i)) return;
+    add(i.geDomain||'ge_free', (i.mode||'credit')==='credit'?i.credits:0, i.from);
+  });
+  return `<div class="ge-grid">${doms.map(g=>{
+    const v=got[g.id]||{n:0,from:[]}, ok=v.n>=g.min;
+    return `<div class="ge-cell ${ok?'ok':''}" title="${esc(g.note||'')}">
+      <b>${g.code&&g.code!=='—'?g.code+'　':''}${esc(g.name.replace('通識領域','').replace('領域',''))}</b>
+      <span>${v.n} / ${g.min}${v.from.length?'・'+esc(v.from.join('、')):''}</span></div>`;
+  }).join('')}</div>`;
 }
 
 function studyCard(){
