@@ -96,6 +96,18 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
 .pill.p{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn)}
 .pill.r{background:color-mix(in srgb,var(--bad) 18%,transparent);color:var(--bad)}
 .hint{font-size:12.5px;color:var(--muted);margin-top:8px}
+.cal{border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.cal-row{display:grid;grid-template-columns:96px 1fr;gap:10px;padding:8px 10px;
+  border-bottom:1px solid var(--line);font-size:13px}
+.cal-row:last-child{border-bottom:0}
+.cal-row.now{background:color-mix(in srgb,var(--bad) 9%,transparent)}
+.cal-row.key{box-shadow:inset 3px 0 0 var(--accent)}
+.cal-row.now.key{box-shadow:inset 3px 0 0 var(--bad)}
+.cal-when b{display:block;font-size:12.5px;font-variant-numeric:tabular-nums}
+.cal-when span{font-size:11px;color:var(--muted)}
+.cal-mine{margin-top:3px;font-size:12px;color:var(--ink);
+  background:color-mix(in srgb,var(--accent) 10%,transparent);
+  padding:4px 7px;border-radius:5px;display:inline-block}
 .ge-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin:8px 0 4px}
 .ge-cell{border:1px solid var(--line);border-left:3px solid var(--bad);border-radius:7px;
   padding:6px 9px;font-size:12px;line-height:1.35}
@@ -615,6 +627,8 @@ function viewOverview(st){
     }).join('')}
   </div>`).join('')}
 
+  ${calendarCard()}
+
   ${studyCard()}
 
   <div class="card">
@@ -625,6 +639,43 @@ function viewOverview(st){
         <div><div>${esc(a.t)}</div>${a.d?`<em>${esc(a.d)}</em>`:''}</div></div>`).join('')
         : '<div class="alert ok"><span class="tag">OK</span><div>目前沒有偵測到問題。</div></div>'}
     </div>
+  </div>`;
+}
+
+// 選課時程：會自動算還剩幾天，過期的收起來
+function calendarCard(){
+  const cal = S.req.termCalendar;
+  if(!cal || !(cal.items||[]).length) return '';
+  const now = new Date();
+  const D = s => s ? new Date(s.length<=10 ? s+'T00:00' : s) : null;
+  const fmt = d => `${d.getMonth()+1}/${d.getDate()}`;
+  const rows = cal.items.map(it=>{
+    const a=D(it.from), b=D(it.to)||a;
+    const state = now > b ? 'past' : (now >= a ? 'now' : 'future');
+    const days = Math.ceil((a-now)/86400000);
+    return {...it, a, b, state, days};
+  });
+  const live = rows.filter(r=>r.state!=='past');
+  const past = rows.length - live.length;
+  const next = live.find(r=>r.state==='now') || live[0];
+
+  return `<div class="card">
+    <h2>${esc(cal.termLabel)}選課時程　${
+      next ? (next.state==='now'
+        ? `<span style="color:var(--bad)">進行中：${esc(next.label)}　${
+            Math.max(0,Math.ceil((next.b-now)/86400000))} 天內截止</span>`
+        : `<span style="color:var(--accent)">下一關：${esc(next.label)}　還有 ${next.days} 天</span>`)
+      : '全部結束'}</h2>
+    <div class="cal">
+      ${live.map(r=>`<div class="cal-row ${r.state}${r.key?' key':''}">
+        <div class="cal-when"><b>${fmt(r.a)}${r.b>r.a?`–${fmt(r.b)}`:''}</b>
+          <span>${r.state==='now'?'進行中':`${r.days} 天後`}</span></div>
+        <div><div>${esc(r.label)}${r.done?'<span class="pill a">已完成</span>':''}</div>
+          ${r.what?`<div class="wd">${esc(r.what)}</div>`:''}
+          ${r.mine?`<div class="cal-mine">${esc(r.mine)}</div>`:''}</div>
+      </div>`).join('')}
+    </div>
+    <div class="hint">${past?`已過 ${past} 個階段。`:''}${esc(cal.note||'')}　資料來源：${esc(cal.source||'')}</div>
   </div>`;
 }
 
